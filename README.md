@@ -1,8 +1,25 @@
+![AeroTwin](docs/showcase/banner.png)
+
 # AeroTwin
 
 [Open the dashboard](https://digital-twin-sih.vercel.app/) · [Frontend](aerotwin-ui/src/) · [Simulation](aerotwin-ui/data_and_model/)
 
 A digital twin prototype for monitoring UAV piston engines, built for Smart India Hackathon 2026. A Python service streams simulated readings to a React dashboard. The interface combines a 3D engine view with telemetry charts and status indicators.
+
+![Fleet overview in simulation mode](docs/showcase/screen.jpg)
+
+The screenshot shows simulation mode. Live telemetry depends on a separate WebSocket service.
+
+### From simulation to dashboard
+
+```mermaid
+flowchart LR
+  Scenarios[Simulated flight conditions] --> Python[Python service]
+  Model[Anomaly model] --> Python
+  Python -->|WebSocket| Fleet[React fleet view]
+  Fleet --> Charts[Engine readings]
+  Fleet --> Engine[3D engine view]
+```
 
 ### Follow a reading
 
