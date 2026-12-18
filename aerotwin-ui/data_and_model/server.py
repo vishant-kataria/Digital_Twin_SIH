@@ -1,5 +1,7 @@
 import asyncio
-import websockets
+from http import HTTPStatus
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
 import json
 import time
 import os
@@ -7,14 +9,14 @@ import sys
 
 # Force unbuffered real-time stdout flushing for Render cloud logs
 try:
-    sys.stdout.reconfigure(line_buffering=True)
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
 except Exception:
     pass
 
 # Enable ANSI terminal colors on Windows console
 os.system('')
 
-script_dir = os.path.dirname(os.path.abspath(__file__))
+
 from ai_engine import AeroTwinAIEngine
 from scenario_streamer import DroneScenarioManager
 
@@ -23,7 +25,7 @@ ALL_DRONE_IDS = ['TAPAS-01', 'TAPAS-02', 'TAPAS-03', 'TAPAS-04', 'TAPAS-05', 'TA
 # Dedicated AI engine instances for each drone so their time-series buffers remain separate
 ai_engines = {d_id: AeroTwinAIEngine() for d_id in ALL_DRONE_IDS}
 
-scenario_mgr = DroneScenarioManager(script_dir)
+scenario_mgr = DroneScenarioManager()
 
 # Track which drone each connected dashboard client wants to monitor
 client_drone_map = {}
@@ -129,7 +131,13 @@ def print_aerospace_dashboard(tick_count, drones_data, connected_clients):
     print("=" * 132)
     sys.stdout.flush()
 
-async def telemetry_handler(websocket, path=None):
+def health_check(connection, request):
+    # Let the WebSocket server handle normal upgrade requests on the same port.
+    if request.path in ("/", "/healthz") and "Upgrade" not in request.headers:
+        return connection.respond(HTTPStatus.OK, "AeroTwin telemetry ready\n")
+
+
+async def telemetry_handler(websocket):
     """
     Handles new React dashboard connections and listens for DRONE_SELECT commands.
     """
@@ -142,11 +150,13 @@ async def telemetry_handler(websocket, path=None):
                 data = json.loads(message)
                 if data.get('type') == 'SELECT_DRONE':
                     drone_id = data.get('drone_id', 'TAPAS-01')
+                    if drone_id != "FLEET_RADAR" and drone_id not in ALL_DRONE_IDS:
+                        continue
                     client_drone_map[websocket] = drone_id
                     print(f"{CYAN}[COMMAND] Cockpit {websocket.remote_address} switched telemetry stream to: {BOLD}{drone_id}{RESET}")
             except Exception:
                 pass
-    except websockets.exceptions.ConnectionClosed:
+    except ConnectionClosed:
         pass
     finally:
         print(f"{DIM}[NET] Dashboard disconnected: {websocket.remote_address}{RESET}")
@@ -160,6 +170,10 @@ async def broadcast_telemetry():
     """
     tick_count = 0
     while True:
+        if not connected_clients:
+            await asyncio.sleep(0.1)
+            continue
+        started = time.monotonic()
         tick_count += 1
         
         # 1. Generate live telemetry and run AI models for each drone
@@ -173,7 +187,7 @@ async def broadcast_telemetry():
             }
             
         # 2. Live terminal heartbeat every 20 ticks (2 seconds) with full telemetry matrix
-        if tick_count % 20 == 0:
+        if tick_count % 20 == 0 and sys.stdout.isatty():
             print_aerospace_dashboard(tick_count, drones_data, connected_clients)
 
         # 3. Build Fleet Overview summary for the radar map (4 Green, 2 Yellow, 1 Red, 4 Stationary)
@@ -216,11 +230,11 @@ async def broadcast_telemetry():
                     "ai_analytics": ai_analytics,
                     "fleet_status": fleet_status
                 }
-                tasks.append(asyncio.create_task(client.send(json.dumps(payload))))
+                tasks.append(asyncio.create_task(client.send(json.dumps(payload, allow_nan=False))))
 
             await asyncio.gather(*tasks, return_exceptions=True)
 
-        await asyncio.sleep(0.1) # 10 Hz rate
+        await asyncio.sleep(max(0, 0.1 - (time.monotonic() - started)))
 
 async def main():
     port = int(os.environ.get('PORT', 8000))
@@ -229,9 +243,8 @@ async def main():
     print(f"{BOLD}{GREEN}✓ AeroTwin Multi-Drone Digital Twin Server Initialized{RESET}")
     print(f"{BOLD}Listening for React Dashboards on ws://{host}:{port} ...{RESET}")
     print(f"{BOLD}{CYAN}================================================================================{RESET}")
-    server = await websockets.serve(telemetry_handler, host, port)
-    broadcast_task = asyncio.create_task(broadcast_telemetry())
-    await asyncio.gather(server.wait_closed(), broadcast_task)
+    async with serve(telemetry_handler, host, port, process_request=health_check):
+        await broadcast_telemetry()
 
 if __name__ == "__main__":
     asyncio.run(main())

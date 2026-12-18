@@ -1,7 +1,5 @@
-import os
 import math
 import numpy as np
-import pandas as pd
 
 class DroneScenarioManager:
     """
@@ -11,29 +9,9 @@ class DroneScenarioManager:
       - TAPAS-03: Red / Very Unstable (Critical emergency degradation, runaway CHT, rapid RUL loss)
       - TAPAS-04: Ground Standby (Airbase Alpha, 0 ft, idle)
     """
-    def __init__(self, data_dir=None):
-        if data_dir is None:
-            data_dir = os.path.dirname(os.path.abspath(__file__))
-            
-        self.data_dir = data_dir
+    def __init__(self):
+        # Runtime scenarios are procedural. Training CSVs aren't needed for inference.
         self.step = 0
-        
-        # Load available datasets for realistic data seeds
-        normal_path = os.path.join(data_dir, 'normal_telemetry.csv')
-        fault_path = os.path.join(data_dir, 'full_fault_telemetry.csv')
-        
-        if os.path.exists(normal_path):
-            self.normal_df = pd.read_csv(normal_path)
-        else:
-            self.normal_df = None
-            
-        if os.path.exists(fault_path):
-            self.fault_df = pd.read_csv(fault_path)
-        else:
-            self.fault_df = None
-            
-        self.idx_01 = 0
-        self.idx_03 = 0
         self.tapas03_rul = 28.5  # Rapid countdown starts under 30h
 
     def get_tapas01_tick(self):

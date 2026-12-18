@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { subscribeTelemetry } from '../telemetry';
+import React, { useState, useEffect } from 'react';
 import {
   ChevronLeft,
   Shield,
@@ -269,7 +270,7 @@ export default function DroneConfigurationView({ drone, onBack }) {
     { id: 3, time: new Date().toLocaleTimeString('en-GB', { hour12: false }), text: initialProfile.severity === 'critical' ? 'ALERT: Critical telemetry degradation received from asset' : 'DT: Digital twin synchronization baseline nominal', type: initialProfile.severity === 'critical' ? 'critical' : 'success' },
   ]);
 
-  const wsRef = useRef(null);
+  const [manual, setManual] = useState(false);
 
   // 1. Clock effect
   useEffect(() => {
@@ -347,94 +348,58 @@ export default function DroneConfigurationView({ drone, onBack }) {
       ...prev.slice(0, 8),
     ]);
 
-    // Send selection to backend if connected
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'SELECT_DRONE', drone_id: selectedDroneId }));
-    }
+    setManual(false);
   }, [selectedDroneId]);
 
-  // 4. WebSocket & Client Simulation fallback
   useEffect(() => {
-    let fallbackInterval = null;
-
-    // Try opening WebSocket to python backend
-    try {
-      const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8000';
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setWsConnected(true);
-        // Inform backend which drone stream is requested
-        ws.send(JSON.stringify({ type: 'SELECT_DRONE', drone_id: selectedDroneId }));
-        setEventLogs((prev) => [
-          { id: Date.now(), time: new Date().toLocaleTimeString('en-GB', { hour12: false }), text: `NET: Connected to Python AI Digital Twin server (Streaming ${selectedDroneId})`, type: 'success' },
-          ...prev.slice(0, 8),
-        ]);
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          // If message is for a different drone, ignore until stream switches
-          if (payload.drone_id && payload.drone_id !== selectedDroneId) {
-            return;
-          }
-          const timeStr = new Date().toLocaleTimeString('en-GB', { hour12: false });
-          if (payload.telemetry) {
-            setTelemetry((prev) => ({
-              ...prev,
-              rpm: payload.telemetry.rpm ?? prev.rpm,
-              cht: payload.telemetry.cht ?? prev.cht,
-              egt: payload.telemetry.egt ?? prev.egt,
-              oilPress: payload.telemetry.oilPress ?? prev.oilPress,
-              oilTemp: payload.telemetry.oilTemp ?? prev.oilTemp,
-              fuelFlow: payload.telemetry.fuelFlow ?? prev.fuelFlow,
-              vibration: payload.telemetry.vibration ?? prev.vibration,
-              batteryVoltage: payload.telemetry.batteryVoltage ?? prev.batteryVoltage,
-              injectionTiming: payload.telemetry.injectionTiming ?? prev.injectionTiming,
-              altitude: payload.telemetry.altitude ?? prev.altitude,
-              fault_label: payload.ai_analytics?.fault_label ?? prev.fault_label,
-            }));
-
-            setTelemetryHistory((prev) => {
-              const next = [...prev, { time: timeStr, ...payload.telemetry }];
-              return next.slice(-40);
-            });
-          }
-
-          if (payload.ai_analytics) {
-            setAiAnalytics((prev) => ({
-              ...prev,
-              rulHours: payload.ai_analytics.rul_hours ?? prev.rulHours,
-              confidence: payload.ai_analytics.confidence_pct ?? payload.ai_analytics.confidence ?? prev.confidence,
-              healthOverall: payload.ai_analytics.health_scores?.overall ?? prev.healthOverall,
-              combustionStability: payload.ai_analytics.health_scores?.combustion ?? prev.combustionStability,
-              lubricationScore: payload.ai_analytics.health_scores?.lubrication ?? prev.lubricationScore,
-              coolingScore: payload.ai_analytics.health_scores?.cooling ?? prev.coolingScore,
-              electricalScore: payload.ai_analytics.health_scores?.electrical ?? prev.electricalScore,
-              anomalyMessage: payload.ai_analytics.diagnosis ?? prev.anomalyMessage,
-              severity: payload.ai_analytics.severity || ((payload.ai_analytics.rul_hours < 30 || payload.ai_analytics.fault_label > 0) ? 'critical' : 'nominal'),
-            }));
-          }
-        } catch (err) {
-          console.error('Error parsing telemetry payload', err);
-        }
-      };
-
-      ws.onerror = () => {
-        setWsConnected(false);
-      };
-
-      ws.onclose = () => {
-        setWsConnected(false);
-      };
-    } catch {
+    if (manual) {
       setWsConnected(false);
+      return;
     }
+    return subscribeTelemetry(selectedDroneId, (payload) => {
+      const timeStr = new Date().toLocaleTimeString('en-GB', { hour12: false });
+      if (payload.telemetry) {
+        setTelemetry((prev) => ({
+          ...prev,
+          rpm: payload.telemetry.rpm ?? prev.rpm,
+          cht: payload.telemetry.cht ?? prev.cht,
+          egt: payload.telemetry.egt ?? prev.egt,
+          oilPress: payload.telemetry.oilPress ?? prev.oilPress,
+          oilTemp: payload.telemetry.oilTemp ?? prev.oilTemp,
+          fuelFlow: payload.telemetry.fuelFlow ?? prev.fuelFlow,
+          vibration: payload.telemetry.vibration ?? prev.vibration,
+          batteryVoltage: payload.telemetry.batteryVoltage ?? prev.batteryVoltage,
+          injectionTiming: payload.telemetry.injectionTiming ?? prev.injectionTiming,
+          altitude: payload.telemetry.altitude ?? prev.altitude,
+          fault_label: payload.ai_analytics?.fault_label ?? prev.fault_label,
+        }));
 
-    // High-fidelity fallback client simulation when Python server is not streaming
-    fallbackInterval = setInterval(() => {
+        setTelemetryHistory((prev) => {
+          const next = [...prev, { time: timeStr, ...payload.telemetry }];
+          return next.slice(-40);
+        });
+      }
+
+      if (payload.ai_analytics) {
+        setAiAnalytics((prev) => ({
+          ...prev,
+          rulHours: payload.ai_analytics.rul_hours ?? prev.rulHours,
+          confidence: payload.ai_analytics.confidence_pct ?? payload.ai_analytics.confidence ?? prev.confidence,
+          healthOverall: payload.ai_analytics.health_scores?.overall ?? prev.healthOverall,
+          combustionStability: payload.ai_analytics.health_scores?.combustion ?? prev.combustionStability,
+          lubricationScore: payload.ai_analytics.health_scores?.lubrication ?? prev.lubricationScore,
+          coolingScore: payload.ai_analytics.health_scores?.cooling ?? prev.coolingScore,
+          electricalScore: payload.ai_analytics.health_scores?.electrical ?? prev.electricalScore,
+          anomalyMessage: payload.ai_analytics.diagnosis ?? prev.anomalyMessage,
+          severity: payload.ai_analytics.severity || ((payload.ai_analytics.rul_hours < 30 || payload.ai_analytics.fault_label > 0) ? 'critical' : 'nominal'),
+        }));
+      }
+    }, setWsConnected);
+  }, [selectedDroneId, manual]);
+
+  useEffect(() => {
+    if (wsConnected) return;
+    const fallbackInterval = setInterval(() => {
       const nowTime = new Date().toLocaleTimeString('en-GB', { hour12: false });
       const prof = getDroneProfile(selectedDroneId);
 
@@ -562,14 +527,12 @@ export default function DroneConfigurationView({ drone, onBack }) {
       });
     }, 1000);
 
-    return () => {
-      if (wsRef.current) wsRef.current.close();
-      if (fallbackInterval) clearInterval(fallbackInterval);
-    };
-  }, [selectedDroneId, activeFault, throttle, cruiseAltitude]);
+    return () => clearInterval(fallbackInterval);
+  }, [wsConnected, selectedDroneId, activeFault, throttle, cruiseAltitude]);
 
   // Handle manual fault injection test
   const triggerFaultInjection = (faultCode) => {
+    setManual(true);
     setActiveFault(faultCode);
     const faultNames = [
       'Cleared to Normal Baseline',
@@ -719,7 +682,8 @@ export default function DroneConfigurationView({ drone, onBack }) {
                 DATA LINK: SECURE
               </div>
               <div style={{ fontSize: '0.65rem', color: wsConnected ? '#1E40AF' : '#64748B' }}>
-                {wsConnected ? 'WebSocket 10Hz (Python AI Active)' : '10Hz Real-Time Simulation Engine'}
+                {wsConnected ? 'WebSocket 10Hz (Python AI Active)' : 'Local simulation'}
+                {manual && <button type="button" onClick={() => setManual(false)}>Resume stream</button>}
               </div>
             </div>
           </div>
@@ -1127,7 +1091,7 @@ export default function DroneConfigurationView({ drone, onBack }) {
                         min="20"
                         max="100"
                         value={throttle}
-                        onChange={(e) => setThrottle(Number(e.target.value))}
+                        onChange={(e) => { setManual(true); setThrottle(Number(e.target.value)); }}
                         style={{ width: '100%', accentColor: '#1E40AF' }}
                       />
                     </div>
@@ -1143,7 +1107,7 @@ export default function DroneConfigurationView({ drone, onBack }) {
                         max="26000"
                         step="500"
                         value={cruiseAltitude}
-                        onChange={(e) => setCruiseAltitude(Number(e.target.value))}
+                        onChange={(e) => { setManual(true); setCruiseAltitude(Number(e.target.value)); }}
                         style={{ width: '100%', accentColor: '#1E40AF' }}
                       />
                     </div>

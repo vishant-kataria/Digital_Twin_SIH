@@ -2,6 +2,7 @@ import os
 import zipfile
 import numpy as np
 from collections import deque
+from functools import lru_cache
 
 # Feature normalizer stats computed from the training dataset
 MEANS = np.array([4332.61, 180.64, 767.68, 66.54], dtype=np.float32)
@@ -9,6 +10,13 @@ STDS  = np.array([722.17,  26.77,  33.67,  9.10],  dtype=np.float32)
 
 def _sigmoid(x):
     return 1.0 / (1.0 + np.exp(-np.clip(x, -30.0, 30.0)))
+
+@lru_cache(maxsize=1)
+def _load_anomaly_model(path):
+    # All drones use the same fitted model, but have separate time-series buffers.
+    import joblib
+    return joblib.load(path)
+
 
 class AeroTwinAIEngine:
     """
@@ -23,8 +31,8 @@ class AeroTwinAIEngine:
         self.prev_egt = None
         
         # Determine model path
+        script_dir = os.path.dirname(os.path.abspath(__file__))
         if model_zip_path is None:
-            script_dir = os.path.dirname(os.path.abspath(__file__))
             model_zip_path = os.path.join(script_dir, 'lstm_rul_model.pt.zip')
             
         self.model_loaded = False
@@ -35,8 +43,7 @@ class AeroTwinAIEngine:
         anomaly_path = os.path.join(script_dir, 'anomaly_model.pkl')
         if os.path.exists(anomaly_path):
             try:
-                import joblib
-                self.anomaly_model = joblib.load(anomaly_path)
+                self.anomaly_model = _load_anomaly_model(anomaly_path)
                 print("[AI Engine] Successfully loaded 12-feature Isolation Forest anomaly model.")
             except Exception as e:
                 print(f"[AI Engine] Notice: Could not load anomaly_model.pkl ({e})")

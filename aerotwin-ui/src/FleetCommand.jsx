@@ -1,3 +1,4 @@
+import { subscribeTelemetry } from './telemetry';
 import React, { useState, useEffect } from 'react';
 import { Plane, Navigation, CheckCircle2, AlertTriangle, XCircle, ShieldAlert } from 'lucide-react';
 
@@ -45,63 +46,18 @@ export default function FleetCommand({ onSelectDrone }) {
 
   // Live WebSocket Link to Python AI Telemetry Backend
   useEffect(() => {
-    let ws = null;
-    let reconnectTimer = null;
-
-    const connectWS = () => {
-      try {
-        const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:8000';
-        ws = new WebSocket(wsUrl);
-        ws.onopen = () => {
-          setWsConnected(true);
-          ws.send(JSON.stringify({ type: 'SELECT_DRONE', drone_id: 'FLEET_RADAR' }));
-        };
-        ws.onmessage = (evt) => {
-          try {
-            const data = JSON.parse(evt.data);
-            if (data.fleet_status && Array.isArray(data.fleet_status)) {
-              const statusMap = {};
-              data.fleet_status.forEach((item) => {
-                statusMap[item.id] = item;
-              });
-              setFleet((prev) =>
-                prev.map((drone) => {
-                  const update = statusMap[drone.id];
-                  if (update) {
-                    return {
-                      ...drone,
-                      alt: update.alt || drone.alt,
-                      health: update.health || drone.health,
-                      rul: update.rul !== undefined ? update.rul : drone.rul,
-                    };
-                  }
-                  return drone;
-                })
-              );
-            }
-          } catch (e) {
-            // fallback
-          }
-        };
-        ws.onclose = () => {
-          setWsConnected(false);
-          reconnectTimer = setTimeout(connectWS, 2500);
-        };
-        ws.onerror = () => {
-          setWsConnected(false);
-        };
-      } catch (err) {
-        setWsConnected(false);
-        reconnectTimer = setTimeout(connectWS, 2500);
-      }
-    };
-
-    connectWS();
-
-    return () => {
-      if (ws) ws.close();
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-    };
+    return subscribeTelemetry('FLEET_RADAR', (data) => {
+      const updates = new Map(data.fleet_status.map(item => [item.id, item]));
+      setFleet(prev => prev.map(drone => {
+        const update = updates.get(drone.id);
+        return update ? {
+          ...drone,
+          alt: update.alt ?? drone.alt,
+          health: update.health ?? drone.health,
+          rul: update.rul ?? drone.rul,
+        } : drone;
+      }));
+    }, setWsConnected);
   }, []);
 
   // Subtle, smooth tactical patrol drift animation
