@@ -1,4 +1,4 @@
-![AeroTwin](docs/showcase/banner.png)
+![AeroTwin](docs/showcase/banner.jpg)
 
 # AeroTwin
 
